@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: clustersight
+    folder: ClusterSight
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

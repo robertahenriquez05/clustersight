@@ -1,0 +1,20 @@
+route:
+  receiver: clustersight-api
+  group_by: [alertname, node, rack]
+  group_wait: 5s
+  group_interval: 30s
+  repeat_interval: 4h
+
+receivers:
+  - name: clustersight-api
+    webhook_configs:
+      - url: http://api:8000/alerts
+        send_resolved: true
+
+# When a rack's cooling is failing, every node in that rack will trend hot. Don't blame each
+# node individually for a facility problem: suppress the per-node *prediction* while the rack
+# alert fires. A node that actually overheats (GPUOverheating, critical) still gets flagged.
+inhibit_rules:
+  - source_matchers: [alertname = CoolantSupplyTemperatureHigh]
+    target_matchers: [alertname = GPUWillOverheat]
+    equal: [rack]
