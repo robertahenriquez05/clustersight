@@ -1,0 +1,79 @@
+# ClusterSight: run the whole stack with `docker compose up --build`
+#   UI          http://localhost:8080   operator console
+#   Grafana     http://localhost:3000   dashboards (anonymous viewer enabled)
+#   Prometheus  http://localhost:9090   metrics + alert rules
+#   API docs    http://localhost:8000/docs
+
+services:
+  simulator:
+    build: ./simulator
+    environment: &cluster
+      RACKS: A,B
+      NODES_PER_RACK: "8"
+      GPUS_PER_NODE: "8"
+    ports: ["8001:8001"]   # fault-injection / control API
+
+  facility-exporter:
+    build: ./facility-exporter
+    environment:
+      <<: *cluster
+      MODBUS_HOST: simulator
+      MODBUS_PORT: "5020"
+    depends_on: [simulator]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["9090:9090"]
+    depends_on: [simulator, facility-exporter]
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports: ["9093:9093"]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: clustersight
+      POSTGRES_PASSWORD: clustersight
+      POSTGRES_DB: clustersight
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clustersight"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: ./api
+    environment:
+      <<: *cluster
+      DATABASE_URL: postgresql://clustersight:clustersight@postgres:5432/clustersight
+      PROMETHEUS_URL: http://prometheus:9090
+      SIMULATOR_URL: http://simulator:8001
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  ui:
+    build: ./ui
+    ports: ["8080:80"]
+    depends_on: [api]
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/cluster-overview.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  pgdata:
